@@ -6,6 +6,7 @@ import os
 import sys
 import threading
 import time as time_module
+import uuid as uuid_lib
 import urllib.request
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -38,6 +39,14 @@ ADMIN_BACKEND_URL = os.getenv("ADMIN_BACKEND_URL", "http://localhost:4000")
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
 
 _req_counter = 0
+
+# Redis queue for /one-shot
+import redis as redis_lib
+_QUEUE_KEY = "acestep:queue"
+_TASK_PREFIX = "acestep:task:"
+_redis_client = None
+_redis_client_worker = None
+_worker_started = False
 
 from acestep.handler import AceStepHandler
 from acestep.llm_inference import LLMHandler
@@ -442,95 +451,175 @@ def one_shot(req: OneShotRequest, request: Request):
     _req_counter += 1
     n = _req_counter
     user_id = _get_user_id(req, request)
-    print(f"[#{n}] POST /one-shot  user_id={user_id}")
     _check_initialized()
     _check_models_ready()
-    job_id = _create_job(user_id, "/one-shot", req.model_dump())
-    start_t = time_module.time()
+
+    # Push task to Redis queue, wait for worker to process
+    if not _worker_started:
+        return OneShotResponse(success=False, error="Queue worker not started")
+
+    task_id = str(uuid_lib.uuid4())
     try:
-        sample_result = create_sample(
-            app.state.handler.llm_handler,
-            req.query,
-            instrumental=req.instrumental,
-            vocal_language=req.vocal_language,
+        r = _get_redis()
+    except Exception as e:
+        return OneShotResponse(success=False, error=f"Redis unavailable: {e}")
+
+    print(f"[#{n}] POST /one-shot  user_id={user_id} (queued as {task_id[:8]}...)")
+    r.set(f"{_TASK_PREFIX}{task_id}:request", json.dumps(req.model_dump()))
+    r.set(f"{_TASK_PREFIX}{task_id}:status", "pending")
+    r.rpush(_QUEUE_KEY, task_id)
+
+    deadline = time_module.time() + 300
+    poll_interval = 1
+    while time_module.time() < deadline:
+        status = r.get(f"{_TASK_PREFIX}{task_id}:status")
+        if status == "done":
+            result_data = json.loads(r.get(f"{_TASK_PREFIX}{task_id}:result") or "{}")
+            _set_task_ttl(r, task_id)
+            return OneShotResponse(**result_data)
+        if status == "failed":
+            result_data = json.loads(r.get(f"{_TASK_PREFIX}{task_id}:result") or "{}")
+            _set_task_ttl(r, task_id)
+            return OneShotResponse(success=False, error=result_data.get("error", "Processing failed"))
+        time_module.sleep(poll_interval)
+
+    _set_task_ttl(r, task_id)
+    return OneShotResponse(success=False, error="Request timed out in queue (300s)")
+
+
+
+
+
+# ---------------------------------------------------------------------------
+# Redis queue helpers
+# ---------------------------------------------------------------------------
+
+def _get_redis():
+    global _redis_client
+    if _redis_client is None:
+        _redis_client = redis_lib.Redis(
+            host=REDIS_HOST, port=REDIS_PORT, decode_responses=True,
+            socket_connect_timeout=3, socket_timeout=10,
         )
+    return _redis_client
+
+def _get_redis_worker():
+    """Separate Redis connection for the worker thread (blpop blocks forever)."""
+    global _redis_client_worker
+    if _redis_client_worker is None:
+        _redis_client_worker = redis_lib.Redis(
+            host=REDIS_HOST, port=REDIS_PORT, decode_responses=True,
+            socket_connect_timeout=3, socket_timeout=None,
+        )
+    return _redis_client_worker
+
+
+def _set_task_ttl(r, task_id):
+    """Set TTL on task keys so Redis auto-cleans them after client reads."""
+    for key in r.scan_iter(f"{_TASK_PREFIX}{task_id}:*"):
+        r.expire(key, 300)
+
+
+def _process_one_shot_task(task_id, req_data):
+    """Process one queued one-shot task. Called by worker thread."""
+    user_id = req_data.get("user_id", "")
+    query = req_data.get("query", "")
+    instrumental = req_data.get("instrumental", False)
+    vocal_language = req_data.get("vocal_language", "en")
+    duration = req_data.get("duration", 30)
+    thinking = req_data.get("thinking", True)
+    batch_size = req_data.get("batch_size", 1)
+    audio_format = req_data.get("audio_format", "mp3")
+    save_dir = req_data.get("save_dir", "")
+
+    handler = app.state.handler
+    llm_handler = handler.llm_handler
+    job_id = _create_job(user_id, "/one-shot", req_data)
+    start_t = time_module.time()
+
+    try:
+        sample_result = create_sample(llm_handler, query, instrumental=instrumental, vocal_language=vocal_language)
         cleaned_sample = (sample_result.to_dict() if hasattr(sample_result, "to_dict") else
                           _clean_for_json(sample_result)) if sample_result else {}
-
         caption = cleaned_sample.get("caption", "")
         lyrics = cleaned_sample.get("lyrics", "")
         bpm = cleaned_sample.get("bpm")
 
         if not caption:
             elapsed = round(time_module.time() - start_t, 2)
-            print(f"[#{n}] ERROR /one-shot: failed to generate caption ({elapsed}s)")
-            _finish_job(job_id, {"error": "Failed to generate caption"}, "FAILED", error_message="Failed to generate caption", processing_time=elapsed)
-            return OneShotResponse(success=False, error="Failed to generate caption from query")
+            _finish_job(job_id, {"error": "Failed to generate caption"}, "FAILED",
+                        error_message="Failed to generate caption", processing_time=elapsed)
+            return {"success": False, "error": "Failed to generate caption from query"}
 
         from datetime import datetime as dt
-        base = req.save_dir if req.save_dir else os.path.join(OUTPUT_DIR, "generated")
-        save_dir = os.path.join(base, dt.now().strftime("%Y%m%d_%H%M%S"))
-        os.makedirs(save_dir, exist_ok=True)
+        base = save_dir if save_dir else os.path.join(OUTPUT_DIR, "generated")
+        save_dir_path = os.path.join(base, dt.now().strftime("%Y%m%d_%H%M%S"))
+        os.makedirs(save_dir_path, exist_ok=True)
 
         params = GenerationParams(
-            caption=caption,
-            lyrics=lyrics,
-            duration=req.duration,
-            bpm=bpm or 0,
-            keyscale=cleaned_sample.get("keyscale", ""),
+            caption=caption, lyrics=lyrics, duration=duration,
+            bpm=bpm or 0, keyscale=cleaned_sample.get("keyscale", ""),
             timesignature=cleaned_sample.get("timesignature", ""),
-            vocal_language=req.vocal_language,
-            task_type="text2music",
-            thinking=req.thinking,
-            inference_steps=8,
-            guidance_scale=7.0,
-            seed=-1,
-            lm_temperature=0.85,
+            vocal_language=vocal_language, task_type="text2music",
+            thinking=thinking, inference_steps=8, guidance_scale=7.0,
+            seed=-1, lm_temperature=0.85,
         )
-        config = GenerationConfig(
-            batch_size=req.batch_size,
-            audio_format=req.audio_format,
-        )
-        gen_result = generate_music(
-            app.state.handler, app.state.handler.llm_handler,
-            params, config, save_dir=save_dir,
-        )
+        config = GenerationConfig(batch_size=batch_size, audio_format=audio_format)
+        gen_result = generate_music(handler, llm_handler, params, config, save_dir=save_dir_path)
         r = gen_result.to_dict() if hasattr(gen_result, "to_dict") else {}
         audios = [_extract_audio_meta(a) for a in r.get("audios", [])]
 
         if audios:
-            _save_metadata(
-                save_dir, req, audios,
-                generated={
-                    "caption": caption,
-                    "lyrics": lyrics,
-                    "bpm": bpm,
-                    "keyscale": cleaned_sample.get("keyscale", ""),
-                    "timesignature": cleaned_sample.get("timesignature", ""),
-                    "lm_metadata": cleaned_sample,
-                },
-            )
+            meta_input = dict(req_data)
+            _save_metadata(save_dir_path, meta_input, audios, generated={
+                "caption": caption, "lyrics": lyrics, "bpm": bpm,
+                "keyscale": cleaned_sample.get("keyscale", ""),
+                "timesignature": cleaned_sample.get("timesignature", ""),
+                "lm_metadata": cleaned_sample,
+            })
 
         for a in audios:
             if "path" in a:
                 a["path"] = _to_url_path(a["path"])
 
         elapsed = round(time_module.time() - start_t, 2)
-        paths = [a.get("path", "?") for a in audios]
-        print(f"[#{n}] 200 OK /one-shot {' '.join(paths)} ({elapsed}s)")
         _finish_job(job_id, {"success": True, "audios": audios}, "SUCCESS", processing_time=elapsed)
-        return OneShotResponse(
-            caption=caption, lyrics=lyrics, bpm=bpm,
-            audios=audios, success=True,
-        )
+        print(f"[worker] Task {task_id} done in {elapsed}s ({len(audios)} audio(s))")
+        return {"caption": caption, "lyrics": lyrics, "bpm": bpm, "audios": audios, "success": True}
+
     except Exception as e:
         elapsed = round(time_module.time() - start_t, 2)
-        print(f"[#{n}] ERROR /one-shot: {e} ({elapsed}s)")
+        print(f"[worker] Task {task_id} failed: {e} ({elapsed}s)")
         _finish_job(job_id, {"error": str(e)}, "FAILED", error_message=str(e), processing_time=elapsed)
-        return OneShotResponse(success=False, error=str(e))
+        return {"success": False, "error": str(e)}
 
 
-
+def _worker_loop():
+    """Background thread: pop tasks from Redis queue, process one at a time."""
+    try:
+        r = _get_redis_worker()
+    except Exception as e:
+        print(f"[worker] Redis not available: {e}. Queue worker disabled.")
+        return
+    print("[worker] Queue worker started, waiting for tasks...")
+    while True:
+        try:
+            result = r.blpop(_QUEUE_KEY, timeout=0)
+            if not result:
+                continue
+            _, task_id = result
+            req_json = r.get(f"{_TASK_PREFIX}{task_id}:request")
+            if not req_json:
+                continue
+            req_data = json.loads(req_json)
+            r.set(f"{_TASK_PREFIX}{task_id}:status", "processing")
+            task_result = _process_one_shot_task(task_id, req_data)
+            r.set(f"{_TASK_PREFIX}{task_id}:result", json.dumps(_clean_for_json(task_result)))
+            r.set(f"{_TASK_PREFIX}{task_id}:status", "done" if task_result.get("success") else "failed")
+            _set_task_ttl(r, task_id)
+        except Exception as e:
+            print(f"[worker] Error: {e}")
+            time_module.sleep(1)
 
 
 # ---------------------------------------------------------------------------
@@ -595,6 +684,18 @@ def startup():
     else:
         print("[custom_api] SKIP_MODELS is set — running in queue-only mode.")
         app.state._models_ready = False
+
+    # Start Redis queue worker
+    global _worker_started
+    try:
+        _get_redis()
+        t = threading.Thread(target=_worker_loop, daemon=True)
+        t.start()
+        _worker_started = True
+        print("[custom_api] Redis queue worker started.")
+    except Exception as e:
+        print(f"[custom_api] Redis unavailable ({e}). Queue worker disabled. /one-shot will fail.")
+        _worker_started = False
 
     app.state._initialized = True
     print("[custom_api] Startup complete. Ready to serve.")
