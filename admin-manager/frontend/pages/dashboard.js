@@ -5,6 +5,18 @@ function apiBase() {
   return `http://${window.location.hostname}:4000`
 }
 
+function toLocal(utcStr) {
+  if (!utcStr) return ""
+  const d = new Date(utcStr.replace(" ", "T") + "Z")
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, "0")
+  const day = String(d.getDate()).padStart(2, "0")
+  const h = String(d.getHours()).padStart(2, "0")
+  const min = String(d.getMinutes()).padStart(2, "0")
+  const s = String(d.getSeconds()).padStart(2, "0")
+  return `${y}-${m}-${day} ${h}:${min}:${s}`
+}
+
 export default function Dashboard() {
   const [stats, setStats] = useState(null)
   const [data, setData] = useState(null)
@@ -134,11 +146,11 @@ export default function Dashboard() {
           </div>
           <div>
             <div style={{ color: "#64748b", fontSize: 12, fontWeight: 500 }}>Gửi lúc</div>
-            <div style={{ fontSize: 14, color: "#1e293b" }}>{detailJob.created_at}</div>
+            <div style={{ fontSize: 14, color: "#1e293b" }}>{toLocal(detailJob.created_at)}</div>
           </div>
           <div>
             <div style={{ color: "#64748b", fontSize: 12, fontWeight: 500 }}>Hoàn thành</div>
-            <div style={{ fontSize: 14, color: "#1e293b" }}>{detailJob.finished_at || <span style={{ color: "#94a3b8" }}>Đang xử lý</span>}</div>
+            <div style={{ fontSize: 14, color: "#1e293b" }}>{toLocal(detailJob.finished_at) || <span style={{ color: "#94a3b8" }}>Đang xử lý</span>}</div>
           </div>
         </div>
         {query && (
@@ -159,11 +171,6 @@ export default function Dashboard() {
         <pre style={preStyle}>{JSON.stringify(respBody, null, 2)}</pre>
       </Layout>
     )
-  }
-
-  function fmtTime(iso) {
-    if (!iso) return "-"
-    return iso.length >= 19 ? iso.slice(11, 19) : iso
   }
 
   return (
@@ -229,8 +236,7 @@ export default function Dashboard() {
                 return (
                   <tr key={log.id} style={i % 2 === 0 ? rowEven : rowOdd}
                       onClick={() => setDetailId(log.id)}>
-                    <td style={{ ...tdStyle, fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>{log.created_at ? log.created_at.slice(0, 10) : "-"}</td>
-                    <td style={{ ...tdStyle, fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>{fmtTime(log.created_at)}</td>
+                    <td style={{ ...tdStyle, fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>{log.created_at ? toLocal(log.created_at) : "-"}</td>
                     <td style={{ ...tdStyle, fontSize: 12, fontWeight: 500, cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 130 }}>
                       {s?.full_name || <span style={{ color: "#94a3b8" }}>Unknown</span>}
                     </td>

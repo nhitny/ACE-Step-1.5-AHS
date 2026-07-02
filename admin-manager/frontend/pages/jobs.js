@@ -3,6 +3,18 @@ import Layout from "../components/Layout"
 
 const API = typeof window !== "undefined" ? `http://${window.location.hostname}:4000` : "http://localhost:4000"
 
+function toLocal(utcStr) {
+  if (!utcStr) return "-"
+  const d = new Date(utcStr.replace(" ", "T") + "Z")
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, "0")
+  const day = String(d.getDate()).padStart(2, "0")
+  const h = String(d.getHours()).padStart(2, "0")
+  const min = String(d.getMinutes()).padStart(2, "0")
+  const s = String(d.getSeconds()).padStart(2, "0")
+  return `${y}-${m}-${day} ${h}:${min}:${s}`
+}
+
 export default function Jobs() {
   const [data, setData] = useState(null)
   const [token, setToken] = useState("")
@@ -77,7 +89,7 @@ export default function Jobs() {
                   <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: 12 }}>{log.endpoint}</td>
                   <td style={{ ...tdStyle, fontSize: 12 }}>{log.method}</td>
                   <td style={{ ...tdStyle, fontSize: 12, color: "#64748b" }}>{log.ip_address}</td>
-                  <td style={{ ...tdStyle, fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>{log.created_at}</td>
+                  <td style={{ ...tdStyle, fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>{toLocal(log.created_at)}</td>
                   <td style={{ ...tdStyle, fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>{log.processing_time ? (log.processing_time >= 60 ? `${Math.floor(log.processing_time / 60)}m ${log.processing_time % 60}s` : `${log.processing_time}s`) : "-"}</td>
                 </tr>
               )

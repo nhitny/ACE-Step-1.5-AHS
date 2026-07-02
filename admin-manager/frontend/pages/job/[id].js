@@ -8,6 +8,18 @@ function parseJSON(data) {
 
 const API = typeof window !== "undefined" ? `http://${window.location.hostname}:4000` : "http://localhost:4000"
 
+function toLocal(utcStr) {
+  if (!utcStr) return ""
+  const d = new Date(utcStr.replace(" ", "T") + "Z")
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, "0")
+  const day = String(d.getDate()).padStart(2, "0")
+  const h = String(d.getHours()).padStart(2, "0")
+  const min = String(d.getMinutes()).padStart(2, "0")
+  const s = String(d.getSeconds()).padStart(2, "0")
+  return `${y}-${m}-${day} ${h}:${min}:${s}`
+}
+
 export default function JobDetail() {
   const router = useRouter()
   const { id } = router.query
@@ -62,11 +74,11 @@ export default function JobDetail() {
         </div>
         <div>
           <div style={{ color: "#64748b", fontSize: 12, fontWeight: 500 }}>Gửi lúc</div>
-          <div style={{ fontSize: 14, color: "#1e293b" }}>{job.created_at}</div>
+          <div style={{ fontSize: 14, color: "#1e293b" }}>{toLocal(job.created_at)}</div>
         </div>
         <div>
           <div style={{ color: "#64748b", fontSize: 12, fontWeight: 500 }}>Hoàn thành</div>
-          <div style={{ fontSize: 14, color: "#1e293b" }}>{job.finished_at || <span style={{ color: "#94a3b8" }}>Đang xử lý</span>}</div>
+          <div style={{ fontSize: 14, color: "#1e293b" }}>{toLocal(job.finished_at) || <span style={{ color: "#94a3b8" }}>Đang xử lý</span>}</div>
         </div>
       </div>
 
