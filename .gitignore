@@ -283,3 +283,4 @@ admin-manager/frontend/.next/
 
 # Custom API
 custom_api/api.log
+admin-manager/frontend.pid

@@ -221,8 +221,8 @@ export default function Dashboard() {
         <div style={{ overflowX: "auto", marginTop: 8 }}>
           <table style={tableStyle}>
             <thead><tr>
-              <th style={{ ...thStyle, width: 80 }}>Ngày</th>
-              <th style={{ ...thStyle, width: 80 }}>Giờ</th>
+              <th style={{ ...thStyle, width: 90 }}>Ngày</th>
+              <th style={{ ...thStyle, width: 70 }}>Giờ</th>
               <th style={{ ...thStyle, width: 130 }}>Học sinh</th>
               <th style={{ ...thStyle, width: 70 }}>User ID</th>
               <th style={{ ...thStyle, width: 90 }}>Status</th>
@@ -233,10 +233,14 @@ export default function Dashboard() {
               {data?.data?.map((log, i) => {
                 const s = log.student
                 const err = log.error_message || ""
+                const local = log.created_at ? toLocal(log.created_at) : ""
+                const datePart = local ? local.slice(0, 10) : "-"
+                const timePart = local ? local.slice(11, 19) : "-"
                 return (
                   <tr key={log.id} style={i % 2 === 0 ? rowEven : rowOdd}
                       onClick={() => setDetailId(log.id)}>
-                    <td style={{ ...tdStyle, fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>{log.created_at ? toLocal(log.created_at) : "-"}</td>
+                    <td style={{ ...tdStyle, fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>{datePart}</td>
+                    <td style={{ ...tdStyle, fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>{timePart}</td>
                     <td style={{ ...tdStyle, fontSize: 12, fontWeight: 500, cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 130 }}>
                       {s?.full_name || <span style={{ color: "#94a3b8" }}>Unknown</span>}
                     </td>
