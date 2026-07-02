@@ -2,22 +2,91 @@
 
 from __future__ import annotations
 
+import time
 from functools import partial
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.datastructures import UploadFile as StarletteUploadFile
+from starlette.types import ASGIApp, Receive, Scope, Send
 
+from acestep.api.http.admin_routes import register_admin_routes
 from acestep.api.http.audio_route import register_audio_route
+from acestep.api.http.docs_routes import register_docs_routes
 from acestep.api.http.lora_routes import register_lora_routes
 from acestep.api.http.model_service_routes import register_model_service_routes
 from acestep.api.http.query_result_route import register_query_result_route
 from acestep.api.http.reinitialize_route import register_reinitialize_route
 from acestep.api.http.release_task_route import register_release_task_route
+from acestep.api.http.root_route import register_root_route
 from acestep.api.http.sample_format_routes import register_sample_format_routes
+from acestep.api.request_log_store import RequestLogStore
 from acestep.api.train_api_service import register_training_api_routes
 from acestep.openrouter_adapter import create_openrouter_router
+
+
+_LOG_ENDPOINTS = frozenset({
+    "/release_task",
+    "/v1/create_sample",
+    "/format_input",
+    "/create_random_sample",
+    "/v1/audio",
+    "/v1/chat/completions",
+    "/v1/models",
+})
+
+
+class _RequestLogMiddleware:
+    """ASGI middleware that logs API requests with user_id to the log store."""
+
+    def __init__(self, app: ASGIApp, log_store: RequestLogStore) -> None:
+        self.app = app
+        self.log_store = log_store
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        if path not in _LOG_ENDPOINTS:
+            await self.app(scope, receive, send)
+            return
+
+        query_string = scope.get("query_string", b"").decode("utf-8", errors="replace")
+        client_host = scope.get("client", (None, None))[0] or "unknown"
+        method = scope.get("method", "GET")
+
+        await self.app(scope, receive, send)
+
+        params = _parse_query_string(query_string)
+        user_id = params.get("user_id", "")
+        if not user_id:
+            return
+
+        entry = {
+            "user_id": user_id,
+            "endpoint": path,
+            "method": method,
+            "ip_address": client_host,
+            "query_string": query_string,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime()),
+        }
+        await self.log_store.add(entry)
+
+
+def _parse_query_string(qs: str) -> dict[str, str]:
+    """Parse a URL query string into a dict of key-value pairs."""
+    result: dict[str, str] = {}
+    if not qs:
+        return result
+    for part in qs.split("&"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            from urllib.parse import unquote_plus
+            result[unquote_plus(k)] = unquote_plus(v)
+    return result
 
 
 def configure_api_routes(
@@ -42,10 +111,11 @@ def configure_api_routes(
     request_model_cls: Any,
     validate_audio_path: Callable[[Optional[str]], Optional[str]],
     save_upload_to_temp: Callable[..., Any],
-    default_dit_instruction: str,
-    lm_default_temperature: float,
-    lm_default_cfg_scale: float,
-    lm_default_top_p: float,
+    log_store: Optional[Any] = None,
+    default_dit_instruction: str = "",
+    lm_default_temperature: float = 0.85,
+    lm_default_cfg_scale: float = 2.5,
+    lm_default_top_p: float = 0.9,
     map_status: Callable[[str], int],
     result_key_prefix: str,
     task_timeout_seconds: int,
@@ -67,8 +137,15 @@ def configure_api_routes(
         allow_headers=["Content-Type", "Authorization"],
     )
 
+    # Request logging middleware – captures user_id from query parameters
+    if log_store is None:
+        log_store = RequestLogStore()
+    app.add_middleware(_RequestLogMiddleware, log_store=log_store)  # type: ignore[arg-type]
+
     openrouter_router = create_openrouter_router(lambda: app.state)
     app.include_router(openrouter_router)
+    register_docs_routes(app)
+    register_root_route(app)
 
     register_model_service_routes(
         app=app,
@@ -156,4 +233,10 @@ def configure_api_routes(
         result_key_prefix=result_key_prefix,
         task_timeout_seconds=task_timeout_seconds,
         log_buffer=log_buffer,
+    )
+
+    register_admin_routes(
+        app=app,
+        verify_api_key=verify_api_key,
+        log_store=log_store,
     )

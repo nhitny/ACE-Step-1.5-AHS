@@ -1,76 +1,81 @@
-# =============================================================================
-# ACE-Step 1.5 — Docker Compose (generic CUDA)
-# =============================================================================
-#
-# Usage:
-#   docker compose up              # Start Gradio UI (default)
-#   docker compose up --build      # Build and start
-#   docker compose up -d           # Run in background
-#   docker compose down            # Stop
-#   docker compose logs -f         # View logs
-#
-#   # Start REST API server instead:
-#   ACESTEP_MODE=api docker compose up
-#
-# =============================================================================
+# ACE-Step — chạy trên GPU 5 và 6
+# API port 806 → https://api.siu.edu.vn/ai-agent-generate-music
 
 services:
-  acestep:
+  redis:
+    image: redis:7-alpine
+    container_name: acestep-redis
+    restart: unless-stopped
+    ports: ["6379:6379"]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 5s
+
+  api:
     build:
       context: .
-      dockerfile: Dockerfile
-    image: ghcr.io/ace-step/ace-step-1.5:latest
-    container_name: acestep
-
-    # ---- GPU access ----
+      dockerfile: custom_api/Dockerfile
+    container_name: acestep-api
+    restart: unless-stopped
+    ports: ["806:806"]
+    environment:
+      API_HOST: 0.0.0.0
+      API_PORT: 806
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    volumes:
+      - ./outputs:/app/outputs
+      - ./checkpoints:/app/checkpoints
+    depends_on: {redis: {condition: service_healthy}}
+    command: ["uv","run","python","custom_api/custom_api.py"]
     deploy:
       resources:
         reservations:
           devices:
             - driver: nvidia
-              count: all
+              device_ids: ["5"]
               capabilities: [gpu]
 
-    # ---- Environment ----
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      - NVIDIA_VISIBLE_DEVICES=all
-      - ACESTEP_MODE=${ACESTEP_MODE:-gradio}
-      - ACESTEP_LLM_BACKEND=${ACESTEP_LLM_BACKEND:-pt}
-      - ACESTEP_INIT_SERVICE=${ACESTEP_INIT_SERVICE:-true}
-      - ACESTEP_CONFIG_PATH=${ACESTEP_CONFIG_PATH:-acestep-v15-turbo}
-      - ACESTEP_LM_MODEL_PATH=${ACESTEP_LM_MODEL_PATH:-acestep-5Hz-lm-4B}
-      - ACESTEP_EXTRA_ARGS=${ACESTEP_EXTRA_ARGS:-}
-      - TOKENIZERS_PARALLELISM=false
-
-    # ---- Ports ----
-    ports:
-      - "${GRADIO_PORT:-7860}:7860"
-      - "${API_PORT:-8001}:8001"
-
-    # ---- Persistent volumes ----
-    volumes:
-      - ./checkpoints:/app/checkpoints
-      - hf_cache:/root/.cache/huggingface
-      - ./gradio_outputs:/app/gradio_outputs
-      - ./output:/app/output
-
-    # ---- Shared memory for PyTorch DataLoader ----
-    shm_size: "2gb"
-
+  worker1:
+    build:
+      context: .
+      dockerfile: custom_api/Dockerfile
+    container_name: acestep-worker-1
     restart: unless-stopped
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      ACESTEP_CONFIG_PATH: acestep-v15-turbo
+      ACESTEP_LM_MODEL_PATH: acestep-5Hz-lm-0.6B
+    volumes:
+      - ./outputs:/app/outputs
+      - ./checkpoints:/app/checkpoints
+    depends_on: {redis: {condition: service_healthy}}
+    command: ["uv","run","python","custom_api/worker.py"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["6"]
+              capabilities: [gpu]
 
-    healthcheck:
-      test: >-
-        curl -sf http://localhost:7860/ > /dev/null 2>&1 ||
-        curl -sf http://localhost:8001/health > /dev/null 2>&1 ||
-        exit 1
-      interval: 30s
-      timeout: 10s
-      start_period: 300s
-      retries: 3
+  dashboard:
+    build:
+      context: .
+      dockerfile: custom_api/Dockerfile
+    container_name: acestep-dashboard
+    restart: unless-stopped
+    ports: ["8280:8280"]
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      ACE_API_URL: http://api:806
+      ADMIN_USER: admin
+      ADMIN_PASS: admin123
+    depends_on: {redis: {condition: service_healthy}}
+    command: ["uv","run","python","web_dashboard/app.py"]
 
 volumes:
-  hf_cache:
+  redis_data:

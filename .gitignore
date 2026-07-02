@@ -261,3 +261,25 @@ docs/.vitepress/dist/
 docs/.vitepress/cache/
 docs/en/awesome.md
 package-lock.json
+
+
+# Output generated
+outputs
+
+# Temp / debug files
+backend.pid
+nohup
+echo
+k:
+.vscode/
+
+# Admin-manager
+admin-manager/backend/node_modules/
+admin-manager/frontend/node_modules/
+admin-manager/backend/admin.db*
+admin-manager/backend/server.log
+admin-manager/frontend/server.log
+admin-manager/frontend/.next/
+
+# Custom API
+custom_api/api.log

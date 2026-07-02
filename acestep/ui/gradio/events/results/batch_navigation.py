@@ -21,6 +21,12 @@ from acestep.ui.gradio.events.results.batch_queue import (
 )
 
 
+def _normalize_audio_paths(batch_data):
+    """Return a list-like ``audio_paths`` field, coercing ``None`` to ``[]``."""
+    audio_paths = _normalize_audio_paths(batch_data)
+    return audio_paths or []
+
+
 def navigate_to_previous_batch(current_batch_index, batch_queue):
     """Navigate to the previous batch (result view only).
 
@@ -39,7 +45,7 @@ def navigate_to_previous_batch(current_batch_index, batch_queue):
         return
 
     batch_data = batch_queue[new_idx]
-    audio_paths = batch_data.get("audio_paths", [])
+    audio_paths = _normalize_audio_paths(batch_data)
     generation_info_text = batch_data.get("generation_info", "")
 
     real_audio_paths = [p for p in audio_paths if not p.lower().endswith('.json')]

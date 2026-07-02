@@ -312,7 +312,13 @@ def create_app() -> FastAPI:
                 executor=executor,
             )
 
-    app = FastAPI(title="ACE-Step API", version="1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="ACE-Step API",
+        version="1.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+    )
 
     configure_api_routes(
         app=app,

@@ -22,10 +22,14 @@ class RouteSetupTests(unittest.TestCase):
     @patch("acestep.api.route_setup.register_lora_routes")
     @patch("acestep.api.route_setup.register_sample_format_routes")
     @patch("acestep.api.route_setup.register_model_service_routes")
+    @patch("acestep.api.route_setup.register_root_route")
+    @patch("acestep.api.route_setup.register_docs_routes")
     @patch("acestep.api.route_setup.create_openrouter_router")
     def test_configure_api_routes_registers_all_routes_and_middleware(
         self,
         mock_create_openrouter_router,
+        mock_register_docs_routes,
+        mock_register_root_route,
         mock_register_model_service_routes,
         mock_register_sample_format_routes,
         mock_register_lora_routes,
@@ -79,6 +83,8 @@ class RouteSetupTests(unittest.TestCase):
 
         self.assertTrue(any(m.cls is CORSMiddleware for m in app.user_middleware))
         mock_create_openrouter_router.assert_called_once()
+        mock_register_docs_routes.assert_called_once_with(app)
+        mock_register_root_route.assert_called_once_with(app)
         mock_register_model_service_routes.assert_called_once()
         mock_register_sample_format_routes.assert_called_once()
         mock_register_lora_routes.assert_called_once()

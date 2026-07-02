@@ -100,6 +100,27 @@ class NavigateToNextBatchTests(unittest.TestCase):
         mock_gr.Warning.assert_called_once()
         self.assertEqual(len(result), 49)
 
+    def test_audio_paths_none_is_treated_as_empty(self, _mock_t, mock_gr):
+        """Navigation should tolerate stored batches with ``audio_paths=None``."""
+        mock_gr.update = MagicMock(side_effect=lambda **kw: ("update", kw))
+        mock_gr.skip = MagicMock(return_value="skip")
+        mock_gr.Warning = MagicMock()
+
+        from acestep.ui.gradio.events.results.batch_navigation import navigate_to_next_batch
+
+        batch_queue = {0: _make_batch(), 1: {**_make_batch(), "audio_paths": None}}
+        gen = navigate_to_next_batch(
+            autogen_enabled=False,
+            current_batch_index=0,
+            total_batches=2,
+            batch_queue=batch_queue,
+        )
+        result = self._run_first_yield(gen)
+
+        mock_gr.Warning.assert_not_called()
+        self.assertEqual(result[8], [])
+        self.assertEqual(result[10], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
