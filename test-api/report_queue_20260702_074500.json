@@ -1,0 +1,40 @@
+{
+  "timestamp": "2026-07-02T07:45:00.842287+00:00",
+  "num_requests": 100,
+  "total_seconds": 60.26,
+  "success": 0,
+  "failed": 100,
+  "avg_latency_s": 60.2,
+  "min_latency_s": 60.22,
+  "max_latency_s": 60.26,
+  "p50_s": 60.2,
+  "p95_s": 60.3,
+  "p99_s": 60.3,
+  "by_student": {
+    "1": {
+      "total": 23,
+      "success": 0,
+      "failed": 23
+    },
+    "2": {
+      "total": 16,
+      "success": 0,
+      "failed": 16
+    },
+    "3": {
+      "total": 21,
+      "success": 0,
+      "failed": 21
+    },
+    "4": {
+      "total": 21,
+      "success": 0,
+      "failed": 21
+    },
+    "5": {
+      "total": 19,
+      "success": 0,
+      "failed": 19
+    }
+  }
+}

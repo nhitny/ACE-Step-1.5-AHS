@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""ACE-Step Custom FastAPI server with task queue support."""
+"""ACE-Step custom FastAPI server."""
 
 import json
 import os
 import sys
 import threading
 import time as time_module
-import uuid as uuid_lib
 import urllib.request
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Optional
 
@@ -26,8 +24,6 @@ try:
 except ImportError:
     pass
 
-REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
-REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
 SKIP_MODELS = os.getenv("ACESTEP_SKIP_MODELS", "").lower() in ("1", "true", "yes")
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -40,13 +36,6 @@ ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
 
 _req_counter = 0
 
-# Redis queue for /one-shot
-import redis as redis_lib
-_QUEUE_KEY = "acestep:queue"
-_TASK_PREFIX = "acestep:task:"
-_redis_client = None
-_redis_client_worker = None
-_worker_started = False
 
 from acestep.handler import AceStepHandler
 from acestep.llm_inference import LLMHandler
@@ -454,74 +443,13 @@ def one_shot(req: OneShotRequest, request: Request):
     _check_initialized()
     _check_models_ready()
 
-    # Push task to Redis queue, wait for worker to process
-    if not _worker_started:
-        return OneShotResponse(success=False, error="Queue worker not started")
-
-    task_id = str(uuid_lib.uuid4())
-    try:
-        r = _get_redis()
-    except Exception as e:
-        return OneShotResponse(success=False, error=f"Redis unavailable: {e}")
-
-    print(f"[#{n}] POST /one-shot  user_id={user_id} (queued as {task_id[:8]}...)")
-    r.set(f"{_TASK_PREFIX}{task_id}:request", json.dumps(req.model_dump()))
-    r.set(f"{_TASK_PREFIX}{task_id}:status", "pending")
-    r.rpush(_QUEUE_KEY, task_id)
-
-    deadline = time_module.time() + 300
-    poll_interval = 1
-    while time_module.time() < deadline:
-        status = r.get(f"{_TASK_PREFIX}{task_id}:status")
-        if status == "done":
-            result_data = json.loads(r.get(f"{_TASK_PREFIX}{task_id}:result") or "{}")
-            _set_task_ttl(r, task_id)
-            return OneShotResponse(**result_data)
-        if status == "failed":
-            result_data = json.loads(r.get(f"{_TASK_PREFIX}{task_id}:result") or "{}")
-            _set_task_ttl(r, task_id)
-            return OneShotResponse(success=False, error=result_data.get("error", "Processing failed"))
-        time_module.sleep(poll_interval)
-
-    _set_task_ttl(r, task_id)
-    return OneShotResponse(success=False, error="Request timed out in queue (300s)")
+    print(f"[#{n}] POST /one-shot  user_id={user_id}")
+    result_data = _process_one_shot_task(req.model_dump())
+    return OneShotResponse(**result_data)
 
 
-
-
-
-# ---------------------------------------------------------------------------
-# Redis queue helpers
-# ---------------------------------------------------------------------------
-
-def _get_redis():
-    global _redis_client
-    if _redis_client is None:
-        _redis_client = redis_lib.Redis(
-            host=REDIS_HOST, port=REDIS_PORT, decode_responses=True,
-            socket_connect_timeout=3, socket_timeout=10,
-        )
-    return _redis_client
-
-def _get_redis_worker():
-    """Separate Redis connection for the worker thread (blpop blocks forever)."""
-    global _redis_client_worker
-    if _redis_client_worker is None:
-        _redis_client_worker = redis_lib.Redis(
-            host=REDIS_HOST, port=REDIS_PORT, decode_responses=True,
-            socket_connect_timeout=3, socket_timeout=None,
-        )
-    return _redis_client_worker
-
-
-def _set_task_ttl(r, task_id):
-    """Set TTL on task keys so Redis auto-cleans them after client reads."""
-    for key in r.scan_iter(f"{_TASK_PREFIX}{task_id}:*"):
-        r.expire(key, 300)
-
-
-def _process_one_shot_task(task_id, req_data):
-    """Process one queued one-shot task. Called by worker thread."""
+def _process_one_shot_task(req_data: dict[str, Any]) -> dict[str, Any]:
+    """Process one one-shot request synchronously."""
     user_id = req_data.get("user_id", "")
     query = req_data.get("query", "")
     instrumental = req_data.get("instrumental", False)
@@ -584,42 +512,15 @@ def _process_one_shot_task(task_id, req_data):
 
         elapsed = round(time_module.time() - start_t, 2)
         _finish_job(job_id, {"success": True, "audios": audios}, "SUCCESS", processing_time=elapsed)
-        print(f"[worker] Task {task_id} done in {elapsed}s ({len(audios)} audio(s))")
+        print(f"[/one-shot] done in {elapsed}s ({len(audios)} audio(s))")
         return {"caption": caption, "lyrics": lyrics, "bpm": bpm, "audios": audios, "success": True}
 
     except Exception as e:
         elapsed = round(time_module.time() - start_t, 2)
-        print(f"[worker] Task {task_id} failed: {e} ({elapsed}s)")
+        print(f"[/one-shot] failed: {e} ({elapsed}s)")
         _finish_job(job_id, {"error": str(e)}, "FAILED", error_message=str(e), processing_time=elapsed)
         return {"success": False, "error": str(e)}
 
-
-def _worker_loop():
-    """Background thread: pop tasks from Redis queue, process one at a time."""
-    try:
-        r = _get_redis_worker()
-    except Exception as e:
-        print(f"[worker] Redis not available: {e}. Queue worker disabled.")
-        return
-    print("[worker] Queue worker started, waiting for tasks...")
-    while True:
-        try:
-            result = r.blpop(_QUEUE_KEY, timeout=0)
-            if not result:
-                continue
-            _, task_id = result
-            req_json = r.get(f"{_TASK_PREFIX}{task_id}:request")
-            if not req_json:
-                continue
-            req_data = json.loads(req_json)
-            r.set(f"{_TASK_PREFIX}{task_id}:status", "processing")
-            task_result = _process_one_shot_task(task_id, req_data)
-            r.set(f"{_TASK_PREFIX}{task_id}:result", json.dumps(_clean_for_json(task_result)))
-            r.set(f"{_TASK_PREFIX}{task_id}:status", "done" if task_result.get("success") else "failed")
-            _set_task_ttl(r, task_id)
-        except Exception as e:
-            print(f"[worker] Error: {e}")
-            time_module.sleep(1)
 
 
 # ---------------------------------------------------------------------------
@@ -638,7 +539,7 @@ def _check_models_ready():
 
 
 # ---------------------------------------------------------------------------
-# Lifespan: on startup, initialize models & Redis
+# Lifespan: on startup, initialize models
 # ---------------------------------------------------------------------------
 
 @app.on_event("startup")
@@ -682,20 +583,8 @@ def startup():
             print(f"[custom_api] Model init failed: {e}")
             app.state._models_ready = False
     else:
-        print("[custom_api] SKIP_MODELS is set — running in queue-only mode.")
+        print("[custom_api] SKIP_MODELS is set; model-backed endpoints will stay unavailable.")
         app.state._models_ready = False
-
-    # Start Redis queue worker
-    global _worker_started
-    try:
-        _get_redis()
-        t = threading.Thread(target=_worker_loop, daemon=True)
-        t.start()
-        _worker_started = True
-        print("[custom_api] Redis queue worker started.")
-    except Exception as e:
-        print(f"[custom_api] Redis unavailable ({e}). Queue worker disabled. /one-shot will fail.")
-        _worker_started = False
 
     app.state._initialized = True
     print("[custom_api] Startup complete. Ready to serve.")
