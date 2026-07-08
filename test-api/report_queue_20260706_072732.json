@@ -1,0 +1,21 @@
+{
+  "timestamp": "2026-07-06T07:27:32.185895+00:00",
+  "num_requests": 100,
+  "queued": 100,
+  "total_seconds": 301.03,
+  "success": 0,
+  "failed": 100,
+  "avg_latency_s": 300.3,
+  "min_latency_s": 300.0,
+  "max_latency_s": 301.03,
+  "p50_s": 300.1,
+  "p95_s": 301.0,
+  "p99_s": 301.0,
+  "by_student": {
+    "?": {
+      "total": 100,
+      "success": 0,
+      "failed": 100
+    }
+  }
+}

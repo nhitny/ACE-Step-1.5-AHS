@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """ACE-Step Custom FastAPI server with task queue support."""
 
+import concurrent.futures
 import json
 import os
 import sqlite3
 import sys
 import threading
 import time as time_module
-import uuid as uuid_lib
+
 import urllib.request
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -32,10 +33,12 @@ SKIP_MODELS = os.getenv("ACESTEP_SKIP_MODELS", "").lower() in ("1", "true", "yes
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _PROJECT_ROOT)
 
-OUTPUT_DIR = os.path.abspath(os.getenv("OUTPUT_DIR", os.path.join(_PROJECT_ROOT, "outputs")))
+OUTPUT_DIR = os.path.abspath(os.getenv("OUTPUT_DIR", os.path.join(_PROJECT_ROOT, "output_v2")))
 
 ADMIN_BACKEND_URL = os.getenv("ADMIN_BACKEND_URL", "http://localhost:4000")
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
+
+WORKER_CONCURRENCY = int(os.getenv("WORKER_CONCURRENCY", "1"))
 
 _req_counter = 0
 
@@ -190,7 +193,6 @@ class OneShotRequest(BaseModel):
     batch_size: int = 1
     audio_format: str = "mp3"
     save_dir: str = ""
-    student_key: str = ""
     user_id: str = ""
 
 class OneShotResponse(BaseModel):
@@ -520,11 +522,11 @@ def one_shot(req: OneShotRequest, request: Request):
     if not _worker_started:
         return JSONResponse(status_code=503, content={"success": False, "error": "Queue worker not started"})
 
-    task_id = str(uuid_lib.uuid4())
+    task_id = f"task{n}"
     db = _queue_db
     _queue_insert(db, task_id, json.dumps(req.model_dump()))
 
-    print(f"[#{n}] POST /one-shot  user_id={user_id} (queued as {task_id[:8]}...)")
+    print(f"[#{n}] POST /one-shot  user_id={user_id} (queued as {task_id})")
 
     return {"task_id": task_id, "status": "queued"}
 
@@ -617,33 +619,60 @@ def _process_one_shot_task(task_id, req_data):
 
         elapsed = round(time_module.time() - start_t, 2)
         _finish_job(job_id, {"success": True, "audios": audios}, "SUCCESS", processing_time=elapsed)
-        print(f"[worker] Task {task_id} done in {elapsed}s ({len(audios)} audio(s))")
-        return {"caption": caption, "lyrics": lyrics, "bpm": bpm, "audios": audios, "success": True}
+        return {
+            "caption": caption, "lyrics": lyrics, "bpm": bpm,
+            "audios": audios, "success": True,
+            "_dir": save_dir_path,
+        }
 
     except Exception as e:
         elapsed = round(time_module.time() - start_t, 2)
         print(f"[worker] Task {task_id} failed: {e} ({elapsed}s)")
         _finish_job(job_id, {"error": str(e)}, "FAILED", error_message=str(e), processing_time=elapsed)
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": str(e), "_dir": ""}
 
 
 def _worker_loop():
-    """Background thread: poll SQLite for pending tasks, process one at a time."""
+    """Background thread: poll SQLite and process tasks with up to WORKER_CONCURRENCY workers."""
     db = sqlite3.connect(_QUEUE_DB, check_same_thread=False)
     db.execute("PRAGMA journal_mode=WAL")
-    print("[worker] Queue worker started, waiting for tasks...")
+    executor = concurrent.futures.ThreadPoolExecutor(
+        max_workers=WORKER_CONCURRENCY, thread_name_prefix="gen"
+    )
+    futures = {}
+    max_queued = WORKER_CONCURRENCY * 2
+    completed_count = 0
+    print(f"[worker] Queue worker started (concurrency={WORKER_CONCURRENCY}), waiting for tasks...")
     while True:
         try:
-            row = _queue_get_pending(db)
-            if not row:
-                time_module.sleep(1)
-                continue
-            task_id, req_json = row
-            req_data = json.loads(req_json)
-            task_result = _process_one_shot_task(task_id, req_data)
-            _queue_update(db, task_id,
-                          "done" if task_result.get("success") else "failed",
-                          json.dumps(_clean_for_json(task_result)))
+            row = None
+            if len(futures) < max_queued:
+                row = _queue_get_pending(db)
+                if row:
+                    task_id, req_json = row
+                    req_data = json.loads(req_json)
+                    future = executor.submit(_process_one_shot_task, task_id, req_data)
+                    futures[future] = {"task_id": task_id, "req_data": req_data}
+            done = {f for f in futures if f.done()}
+            for f in done:
+                task_id = futures[f]["task_id"]
+                try:
+                    task_result = f.result()
+                except Exception as e:
+                    print(f"[worker] Task {task_id} exception: {e}")
+                    task_result = {"success": False, "error": str(e), "_dir": ""}
+                completed_count += 1
+                status_mark = "✅" if task_result.get("success") else "❌"
+                out_dir = task_result.get("_dir", "") or "?"
+                print(f"[worker] {status_mark} #{completed_count} {os.path.basename(out_dir)} ({task_id[:8]})")
+                _queue_update(db, task_id,
+                              "done" if task_result.get("success") else "failed",
+                              json.dumps(_clean_for_json(task_result)))
+                del futures[f]
+            if not row and not futures:
+                time_module.sleep(0.2)
+            elif futures:
+                time_module.sleep(0.05)
         except Exception as e:
             print(f"[worker] Error: {e}")
             time_module.sleep(1)
@@ -718,7 +747,7 @@ def startup():
     t = threading.Thread(target=_worker_loop, daemon=True)
     t.start()
     _worker_started = True
-    print("[custom_api] SQLite queue worker started.")
+    print(f"[custom_api] SQLite queue worker started (concurrency={WORKER_CONCURRENCY}).")
 
     app.state._initialized = True
     print("[custom_api] Startup complete. Ready to serve.")
