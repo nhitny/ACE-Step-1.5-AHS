@@ -4,7 +4,7 @@ import Layout from "../components/Layout"
 import Head from "next/head"
 
 function apiBase() {
-  return process.env.NEXT_PUBLIC_API_URL || `http://${window.location.hostname}:9012`
+  return process.env.NEXT_PUBLIC_API_URL || "https://api.siu.edu.vn/ai-agent-generate-music/admin"
 }
 
 function toLocal(utcStr) {

@@ -1,4 +1,4 @@
-"""Test: 5 students x 20 requests = 100 one-shot 90s audio, verify dashboard logs.
+"""Test: 100 students x 1 request = 100 one-shot 90s audio, verify dashboard logs.
 
 Usage:
     uv run python test-api/dashboard_log_test.py
@@ -24,16 +24,21 @@ from typing import Any
 import aiohttp
 
 API_BASE = "https://api.siu.edu.vn/ai-agent-generate-music"
-ADMIN_BASE = "http://localhost:4000"
+ADMIN_BASE = "http://localhost:9012"
 ADMIN_USER = "admin"
 ADMIN_PASS = "admin123"
 
 STUDENTS = [
-    {"id": 1, "name": "Nguyễn Văn An", "class": "7A"},
-    {"id": 2, "name": "Trần Thị Bình", "class": "8B"},
-    {"id": 3, "name": "Lê Văn Cường", "class": "6C"},
-    {"id": 4, "name": "Phạm Thị Dung", "class": "7A"},
-    {"id": 5, "name": "Hoàng Văn Em", "class": "8A"},
+    485, 598, 521, 536, 465, 627, 497, 469, 689, 489,
+    578, 423, 503, 476, 603, 654, 364, 475, 559, 455,
+    349, 4, 480, 440, 631, 545, 430, 563, 643, 448,
+    586, 362, 444, 454, 357, 612, 673, 371, 386, 648,
+    530, 630, 488, 623, 553, 356, 542, 582, 540, 407,
+    351, 614, 662, 619, 608, 450, 589, 354, 375, 636,
+    595, 509, 379, 543, 368, 511, 686, 390, 668, 353,
+    653, 649, 529, 383, 443, 399, 484, 671, 607, 393,
+    478, 472, 433, 487, 382, 449, 459, 429, 684, 594,
+    590, 2, 397, 414, 505, 404, 597, 622, 467, 534,
 ]
 
 PROMPTS = [
@@ -49,7 +54,7 @@ PROMPTS = [
     "Generate a dramatic film score with tense strings, deep brass stabs and epic heroic themes",
 ]
 
-REQUESTS_PER_STUDENT = 20
+REQUESTS_PER_STUDENT = 1
 TOTAL_REQUESTS = len(STUDENTS) * REQUESTS_PER_STUDENT
 QUEUE_TIMEOUT = 10
 POLL_TIMEOUT = 600
@@ -164,10 +169,10 @@ def _percentile(values: list[float], fraction: float) -> float:
 
 async def run_test() -> int:
     print("=" * 65)
-    print("DASHBOARD LOG TEST — 5 students x 20 one-shot (90s)")
+    print("DASHBOARD LOG TEST — 100 students x 1 one-shot (90s)")
     print("=" * 65)
     for s in STUDENTS:
-        print(f"  ID {s['id']:2d}  {s['name']:<20s}  {s['class']}")
+        print(f"  ID {s}")
     print(f"  Total: {TOTAL_REQUESTS} requests, duration=90s each")
     print()
 
@@ -188,9 +193,9 @@ async def run_test() -> int:
         queue_tasks = []
         seq = 0
         for _ in range(REQUESTS_PER_STUDENT):
-            for student in STUDENTS:
+            for student_id in STUDENTS:
                 seq += 1
-                queue_tasks.append(_queue_one_shot(session, student["id"], seq))
+                queue_tasks.append(_queue_one_shot(session, student_id, seq))
 
         t0 = time.monotonic()
         queue_results = await asyncio.gather(*queue_tasks)
@@ -246,12 +251,12 @@ async def run_test() -> int:
     matched = 0
     print("\n    Logs per student:")
     for s in STUDENTS:
-        sid = str(s["id"])
+        sid = str(s)
         c = user_counts.get(sid, 0)
         mark = "✓" if c > 0 else "✗"
         if c > 0:
             matched += 1
-        print(f"      ID {sid:2s}  {s['name']:<20s}  {c:3d} logs  {mark}")
+        print(f"      ID {sid:>3s}  {c:3d} logs  {mark}")
 
     print(f"\n    Students with logs: {matched}/{len(STUDENTS)}")
     if new_count > 0:

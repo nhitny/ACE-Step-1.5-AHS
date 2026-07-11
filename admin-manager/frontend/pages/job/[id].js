@@ -7,7 +7,7 @@ function parseJSON(data) {
   try { return JSON.parse(data) } catch { return null }
 }
 
-const API = process.env.NEXT_PUBLIC_API_URL || (typeof window !== "undefined" ? `http://${window.location.hostname}:9012` : "http://localhost:9012")
+const API = process.env.NEXT_PUBLIC_API_URL || "https://api.siu.edu.vn/ai-agent-generate-music/admin"
 
 function toLocal(utcStr) {
   if (!utcStr) return ""

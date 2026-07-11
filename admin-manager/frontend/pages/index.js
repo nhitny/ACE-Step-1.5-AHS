@@ -9,7 +9,7 @@ export default function Login() {
   const [loading, setLoading] = useState(false)
   const router = useRouter()
 
-  const API = process.env.NEXT_PUBLIC_API_URL || (typeof window !== "undefined" ? `http://${window.location.hostname}:9012` : "http://localhost:9012")
+  const API = process.env.NEXT_PUBLIC_API_URL || "https://api.siu.edu.vn/ai-agent-generate-music/admin"
 
   const login = async (e) => {
     e.preventDefault()

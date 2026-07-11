@@ -500,3 +500,26 @@ File: `admin-manager/backend/admin.db` (SQLite)
 | **Port 9011 bị ghost** | Next.js router process treo | Dùng port 9090 thay thế, không dùng 9011 |
 | **custom_api start xong tự tắt** | Process bị kill do timeout shell | Dùng `nohup` để chạy |
 | **500 Internal Server Error** | Request body sai format | Kiểm tra JSON request, đúng field theo endpoint |
+
+
+-----------------------------------------
+### HƯỚNG DẪN CHẠY 
+
+cd /workspace/nhitny/ACE-Step-1.5/admin-manager
+./admin_manager.sh
+Nhưng có 1 lưu ý quan trọng:
+Script admin_manager.sh hiện tại vẫn đang:
+đổi tên .next và out cũ
+build lại
+chạy frontend/backend
+Tức là nó không cần bạn tự xóa .next nữa. Cứ để script lo.
+Quy trình chuẩn từ giờ là:
+cd /workspace/nhitny/ACE-Step-1.5/admin-manager
+./admin_manager.sh
+Sau đó kiểm tra:
+curl -I http://127.0.0.1:9012/health
+curl -I http://127.0.0.1:9090/summer/ai-agent-roleplay/admin/
+Rồi mở:
+https://ailab.siu.edu.vn/summer/ai-agent-roleplay/admin
+Nếu script chạy xong mà frontend không lên, xem log:
+tail -n 100 /workspace/nhitny/ACE-Step-1.5/admin-manager/frontend/server.log

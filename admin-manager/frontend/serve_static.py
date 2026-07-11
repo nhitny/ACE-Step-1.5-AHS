@@ -7,6 +7,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+BASE_PATH = "/summer/ai-agent-roleplay/admin"
+
 
 class ExportHandler(SimpleHTTPRequestHandler):
     """Map clean routes to exported HTML files and serve static assets."""
@@ -18,6 +20,9 @@ class ExportHandler(SimpleHTTPRequestHandler):
         parsed = urlparse(path)
         request_path = unquote(parsed.path)
         root = Path(self.directory or ".").resolve()
+
+        if request_path.startswith(BASE_PATH):
+            request_path = request_path[len(BASE_PATH):] or "/"
 
         if request_path in {"", "/"}:
             return str(root / "index.html")
