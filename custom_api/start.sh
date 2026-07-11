@@ -4,7 +4,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 LOG_FILE="$SCRIPT_DIR/api.log"
-ADMIN_BACKEND_URL="${ADMIN_BACKEND_URL:-http://localhost:4000}"
+ADMIN_BACKEND_URL="${ADMIN_BACKEND_URL:-http://localhost:9012}"
 ADMIN_TOKEN="${ADMIN_TOKEN:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MSwidXNlcm5hbWUiOiJhZG1pbiIsImlhdCI6MTc4MjgxMDQzMSwiZXhwIjoxODE0MzQ2NDMxfQ.Oj-v1EMvMvcx58c8SWeZ3jjUFAy8TiR21MNk_J-9NRE}"
 
 echo "=== ACE-Step API ==="

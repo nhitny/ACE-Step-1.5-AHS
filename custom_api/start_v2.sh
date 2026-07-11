@@ -15,4 +15,4 @@ echo "[start] Cleared old task queue"
 
 # Start custom API v2
 echo "[start] Starting custom_api_v2.py..."
-CUDA_VISIBLE_DEVICES=4 uv run python custom_api/custom_api_v2.py
+ADMIN_BACKEND_URL="http://localhost:9012" ADMIN_TOKEN="ace-step-internal-key-2024" CUDA_VISIBLE_DEVICES=4 uv run python custom_api/custom_api_v2.py

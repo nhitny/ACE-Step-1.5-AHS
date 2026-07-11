@@ -31,7 +31,7 @@ sys.path.insert(0, _PROJECT_ROOT)
 
 OUTPUT_DIR = os.path.abspath(os.getenv("OUTPUT_DIR", os.path.join(_PROJECT_ROOT, "outputs")))
 
-ADMIN_BACKEND_URL = os.getenv("ADMIN_BACKEND_URL", "http://localhost:4000")
+ADMIN_BACKEND_URL = os.getenv("ADMIN_BACKEND_URL", "http://localhost:9012")
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
 
 _req_counter = 0

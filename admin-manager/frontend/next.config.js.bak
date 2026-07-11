@@ -1,0 +1,17 @@
+const API_URL = process.env.ADMIN_API_URL || "http://api.siu.edu.vn/ai-agent-generate-music/admin"
+
+module.exports = {
+  distDir: ".next-prod",
+  basePath: "/summer/ai-agent-roleplay/admin",
+  assetPrefix: "/summer/ai-agent-roleplay/admin",
+  reactStrictMode: true,
+  typescript: {
+    ignoreBuildErrors: true,
+  },
+  eslint: {
+    ignoreDuringBuilds: true,
+  },
+  env: {
+    NEXT_PUBLIC_API_URL: API_URL,
+  },
+}
