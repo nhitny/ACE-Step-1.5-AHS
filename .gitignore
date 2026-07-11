@@ -265,6 +265,7 @@ package-lock.json
 
 # Output generated
 outputs
+output_v2/
 
 # Temp / debug files
 backend.pid
@@ -284,3 +285,11 @@ admin-manager/frontend/.next/
 # Custom API
 custom_api/api.log
 admin-manager/frontend.pid
+# Admin-manager generated files
+admin-manager/frontend/out/
+admin-manager/frontend/.next_stale_*/
+admin-manager/frontend/frontend.pid
+custom_api/*.nfs*
+custom_api/*.db-wal
+custom_api/*.db-shm
+
